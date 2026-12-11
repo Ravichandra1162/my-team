@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team meeting</title>
+<style>
+body{margin:auto;max-width:600px;padding:12px;background:#111418;color:#fff;font-family:system-ui,sans-serif}
+video{width:100%;aspect-ratio:16/9;object-fit:cover;background:#242930;border-radius:12px}
+#team{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+button,input{font:inherit;color:#fff;background:#242930;border:2px solid #444c56;border-radius:12px;padding:12px}
+#team button{height:96px}
+#team button[aria-pressed=true]{border-color:#f2c14e}
+#team button.talking{background:#1f5fbf}
+#caption{background:#000;border-radius:12px;padding:12px;min-height:80px;max-height:240px;overflow:auto;white-space:pre-wrap}
+.row{display:flex;gap:8px;margin-top:8px}
+.row>*{flex:1;min-width:0}
+</style>
+</head>
+<body>
+<video id="cam" autoplay muted playsinline></video>
+<div id="team"></div>
+<div id="caption" aria-live="polite">Choose an agent, then speak or type.</div>
+<form class="row" id="form"><input id="text" placeholder="Type your task"><button style="flex:0">Send</button></form>
+<div class="row">
+  <button id="camBtn">Camera</button>
+  <button id="mic">Speak</button>
+  <button id="stop">Stop voice</button>
+  <button id="key">Remove key</button>
+</div>
+<script>
+const MODEL = "gemini-3.7-flash";
+const agents = {
+  "Email Agent": "You draft and improve work emails. You cannot read the inbox.",
+  "Researcher": "You explain topics and say what needs checking.",
+  "Strategist": "You turn a task into a short plan.",
+  "Editor": "You correct and tighten writing."
+};
+const $ = id => document.getElementById(id);
+const history = {}, tiles = {};
+let current = "Email Agent";
+
+for (const name in agents) {
+  history[name] = [];
+  const b = tiles[name] = document.createElement("button");
+  b.textContent = name;
+  b.setAttribute("aria-pressed", name === current);
+  b.onclick = () => {
+    current = name;
+    for (const n in tiles) tiles[n].setAttribute("aria-pressed", n === name);
+  };
+  $("team").append(b);
+}
+
+function getKey() {
+  let k = localStorage.getItem("geminiKey");
+  if (!k) {
+    k = (prompt("Paste your Gemini API key (saved only in this browser)") || "").trim();
+    if (k) localStorage.setItem("geminiKey", k);
+  }
+  return k;
+}
+
+function quiet() {
+  speechSynthesis.cancel();
+  for (const n in tiles) tiles[n].classList.remove("talking");
+}
+
+async function ask(msg) {
+  const key = getKey();
+  if (!key) return;
+  const name = current;
+  const turns = [...history[name], {role:"user", parts:[{text:msg}]}];
+  quiet();
+  $("caption").textContent = name + " is thinking...";
+  try {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
+      method: "POST",
+      headers: {"Content-Type":"application/json", "x-goog-api-key": key},
+      body: JSON.stringify({
+        system_instruction: {parts:[{text: agents[name] + " Reply briefly in plain text."}]},
+        contents: turns
+      })
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error?.message || r.status);
+    const reply = data.candidates[0].content.parts.map(p => p.text || "").join("");
+    history[name] = [...turns, {role:"model", parts:[{text:reply}]}];
+    $("caption").textContent = name + ": " + reply;
+    const voice = new SpeechSynthesisUtterance(reply);
+    voice.onstart = () => tiles[name].classList.add("talking");
+    voice.onend = () => tiles[name].classList.remove("talking");
+    speechSynthesis.speak(voice);
+  } catch (e) {
+    $("caption").textContent = "No reply: " + e.message;
+  }
+}
+
+$("form").onsubmit = e => {
+  e.preventDefault();
+  const msg = $("text").value.trim();
+  if (msg) { $("text").value = ""; ask(msg); }
+};
+$("mic").onclick = () => {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return $("caption").textContent = "Voice input needs Chrome or Edge.";
+  quiet();
+  const rec = new SR();
+  rec.lang = "en-IN";
+  rec.onresult = e => ask(e.results[0][0].transcript);
+  rec.onerror = () => $("caption").textContent = "Could not hear you. Allow the microphone and try again.";
+  rec.start();
+  $("caption").textContent = "Listening...";
+};
+$("camBtn").onclick = async () => {
+  const v = $("cam");
+  if (v.srcObject) {
+    v.srcObject.getTracks().forEach(t => t.stop());
+    v.srcObject = null;
+    return;
+  }
+  try { v.srcObject = await navigator.mediaDevices.getUserMedia({video:true}); }
+  catch { $("caption").textContent = "Camera not available."; }
+};
+$("stop").onclick = quiet;
+$("key").onclick = () => {
+  localStorage.removeItem("geminiKey");
+  $("caption").textContent = "Key removed from this browser.";
+};
+</script>
+</body>
+</html>
