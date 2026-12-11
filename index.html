@@ -66,6 +66,17 @@ function quiet() {
   for (const n in tiles) tiles[n].classList.remove("talking");
 }
 
+async function retryFetch(url, options) {
+  const models = [MODEL, "gemini-3.7-flash", "gemini-flash-lite-latest"];
+  let r;
+  for (const m of models) {
+    r = await fetch(url.replace(MODEL, m), options);
+    if (r.ok || ![404, 429, 500, 503].includes(r.status)) break;
+    await new Promise(done => setTimeout(done, 2000));
+  }
+  return r;
+}
+  
 async function ask(msg) {
   const key = getKey();
   if (!key) return;
@@ -74,7 +85,7 @@ async function ask(msg) {
   quiet();
   $("caption").textContent = name + " is thinking...";
   try {
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
+    const r = await retryFetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
       method: "POST",
       headers: {"Content-Type":"application/json", "x-goog-api-key": key},
       body: JSON.stringify({
